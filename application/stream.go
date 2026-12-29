@@ -459,26 +459,29 @@ func (sm *stream) handleInRegisterPacket(pkt *packet.RegisterPacket) iodefine.IO
 	sm.log.Tracef("read register packet, clientID: %d, dialogueID: %d, packetID: %d, packetType: %s, method: %s",
 		sm.cn.ClientID(), sm.dg.DialogueID(), pkt.ID(), pkt.Type().String(), method)
 
+	sm.rpcMtx.Lock()
+	sm.remoteRPCs[method] = struct{}{}
+	sm.rpcMtx.Unlock()
+
+	if sm.opts.dlgt != nil {
+		sm.opts.dlgt.RemoteRegistration(method, sm.cn.ClientID(), sm.dg.DialogueID())
+	}
+
+	// to notify the method is registing, in case of we're waiting for the method ready
+	syncID := fmt.Sprintf(registrationFormat, sm.cn.ClientID(), sm.dg.DialogueID())
+	sm.shub.DoneSub(syncID, method)
+
+	// Acknowledge only after the remote registration callback has returned.
+	// The client's Register returning nil is the peer's only signal that the
+	// method is usable; sending the ack first lets it return while the
+	// delegate is still running (or before the application updates its
+	// routing table).
 	retPkt := sm.pf.NewRegisterAckPacket(pkt.ID(), nil)
 	err := sm.dg.Write(retPkt)
 	if err != nil {
 		sm.log.Debugf("write register ack packet err: %s, clientID: %d, dialogueID: %d, packetID: %d, packetType: %s, method: %s",
 			err, sm.cn.ClientID(), sm.dg.DialogueID(), pkt.ID(), pkt.Type().String(), method)
 		return iodefine.IOErr
-	}
-
-	// TODO delegate for remote registration
-
-	sm.rpcMtx.Lock()
-	sm.remoteRPCs[method] = struct{}{}
-	sm.rpcMtx.Unlock()
-
-	// to notify the method is registing, in case of we're waiting for the method ready
-	syncID := fmt.Sprintf(registrationFormat, sm.cn.ClientID(), sm.dg.DialogueID())
-	sm.shub.DoneSub(syncID, method)
-
-	if sm.opts.dlgt != nil {
-		sm.opts.dlgt.RemoteRegistration(method, sm.cn.ClientID(), sm.dg.DialogueID())
 	}
 
 	return iodefine.IOSuccess
